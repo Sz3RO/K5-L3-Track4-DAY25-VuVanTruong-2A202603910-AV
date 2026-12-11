@@ -96,3 +96,69 @@ Thảo luận diffusion planner: kết quả TN A **không** đổi nếu thay p
 ## Ghi nhận hỗ trợ
 
 Dùng trợ lý AI Claude Code (Anthropic) để: viết code các khối TODO 1–7 và hai bonus trong `src/av/av_lab/solution.py`, viết `src/av/figures/plot.py`, chạy các lệnh `predict` / `park` / `sweep-delay --mpc` / `tune` / `eval --safety` / `verify.py`, và soạn nháp báo cáo này (gồm các phép tính ổn định `τ_crit`). Tôi đọc lại code và báo cáo trước khi nộp. Tài liệu: README, RULES, RUBRIC của lab, `docs/READING.md`, mã AV-SIM trong `src/av/avsim/` (chỉ đọc API, không gọi các hàm lập kế hoạch có sẵn).
+
+# Nhánh phụ: Robot
+
+Nhánh phụ trong cùng fork, cùng MSSV 2A202603910, code ở `src/robot/robot_lab/solution.py`, kết quả ở `src/robot/results.json` và `src/robot/results/*.csv`. Mọi kết quả là mô phỏng numpy 2D của lab (robot tròn bán kính 0,2 m, unicycle 20 Hz, `v ≤ 0,8 m/s`, `ω ≤ 2 rad/s`, không trượt bánh). Không chạy lại lượt nào: `results/runs.csv` có đúng một lượt `arm`, `matrix`, `phase`, mỗi thí nghiệm sau dự đoán tương ứng, cùng commit. Bonus trong nhánh phụ không làm (không được tính).
+
+## 0. Dự đoán so với kết quả
+
+| TN | Dự đoán (chép từ `results.json`) | Kết quả đo | Đúng / sai | Vì sao |
+|---|---|---|---|---|
+| A | Ở `v_ref` 0,6 m/s cặp thắng là A* + làm mượt với `l_d` = 0,6 m (5/5, nhanh nhất). Đường ngắn nhất sát biên làm phồng, chỉ hở 0,05 m, nên `l_d` = 1,0 m cắt góc ~0,3–0,5 m và va chạm ở vài phòng; `l_d` = 0,3 m bám sát nhất nhưng chậm hơn. RRT* thô dài và ngoằn ngoèo hơn A*; thời gian lập kế hoạch RRT* lớn hơn A* 10–100 lần. | Cặp chọn: RRT* + làm mượt, `l_d` = 0,3 m (tuning 5/5, 12,58 s). Ở `l_d` = 0,6 m **mọi** planner 4/5 (va chạm 1, cùng một phòng); ở `l_d` = 1,0 m 2/5–3/5. `l_d` = 0,3 m: 5/5 cho cả 4 planner. Lập kế hoạch: A* 3,7 ms, RRT* 273,7 ms (trung vị). | Sai cặp thắng (`l_d` = 0,6 m có một va chạm). Đúng: `l_d` = 1,0 m va chạm, `l_d` = 0,3 m bám sát nhất (CTE rms 0,028–0,030 m), RRT* chậm hơn A* 74 lần. Sai: RRT* thô **không** dài hơn A* (7,15 so với 7,69 m, trung vị). | Tôi ước lượng cắt góc theo dây cung nhưng bỏ qua là ở `l_d` = 0,6 m, `cte_max` trung vị đã 0,231 m (A*), lớn hơn nhiều khoảng hở thiết kế 0,05 m; chỉ cần một đoạn đường đi sát vật cản ở góc là đủ va chạm. RRT* đi theo góc tự do, còn A* bị giới hạn ở 8 hướng nên đường A* dài hơn ~8% (1,08 ≈ tỉ số độ dài octile/Euclid). |
+| B | Ranh giới gần tuyến tính `l_d_max ≈ 1,07 W − 0,24` (W = 0,6 → 0,4; 1,0 → 0,83; 1,6 → 1,47 m); W = 0,6 m chỉ `l_d` 0,2–0,4 m tới đích; W ≥ 1,4 m gần như mọi `l_d`; `l_d` chọn tăng theo W. | Ranh giới sắc (5/5 ↔ 0/5): `l_d_max` = 0,4 / 0,6 / 0,8 / 1,0 / ≥ 1,4 / ≥ 1,4 m ở W = 0,6 / 0,8 / 1,0 / 1,2 / 1,4 / 1,6 m, tức `l_d_max ≈ W − 0,2 m`. `l_d` chọn 0,4 / 0,6 / 0,8 / 1,0 / 1,2 / 1,2 m, eval 5/5 ở cả 6 bề rộng. | Đúng ở W = 0,6–1,2 m (khớp cả 4 giá trị). Sai một phần ở W = 1,4 m: đoán 1,26 m, đo được cả 1,4 m vẫn 5/5. | Mô hình dây cung của tôi tính tới đỉnh góc, còn thực tế tường trong song song với hai cạnh, nên điều kiện đúng là độ lệch ngang lớn nhất `cte_max` < W/2 − 0,2 (mục 3), và robot đi cung chứ không đi dây cung nên lệch ít hơn ước lượng. |
+
+## 1. Tay máy và lưới chiếm chỗ
+
+- `arm`: **117**/200 điểm với tới được, sai số FK lớn nhất **3,78e-16 m**. Số điểm kỳ vọng theo vành khuyên `|l1 − l2| = 0,1 ≤ r ≤ l1 + l2 = 0,7` m: 117 (`arm.ok` đúng).
+- Điểm `(0,5; 0,2)`: r² = 0,29, `cos q2 = (0,29 − 0,16 − 0,09) / (2·0,4·0,3) = 0,167`, nên `q2 = ±1,403 rad`, **2 nghiệm**. `q1 = atan2(0,2; 0,5) − atan2(0,3 sin q2; 0,4 + 0,3 cos q2) = 0,381 ∓ 0,581`. Khuỷu lên (`q2 ≤ 0`): `(q1, q2) = (0,962; −1,403)`; khuỷu xuống: `(−0,201; 1,403)`. Hai nghiệm đối xứng qua đường gốc → đích, khuỷu nằm ở hai phía của đường đó.
+- Một vật cản điểm sau khi làm phồng 0,25 m trên lưới 0,05 m: bán kính 0,25/0,05 = 5 ô, đếm các `(di, dj)` có `di² + dj² ≤ 25` được **81 ô** (đĩa diện tích π·5² ≈ 78,5 ô). Làm phồng bằng bán kính robot (cộng biên) nghĩa là: tâm robot ở ô trống thì cả thân robot cách vật cản ≥ 0,2 m, nên planner chỉ cần coi robot như một điểm (không gian cấu hình).
+
+## 2. Planner × controller (TN A)
+
+Seed tuning, `v_ref` = 0,6 m/s. Mỗi ô: tới đích / va chạm (trên 5), thời gian TB của lượt tới đích (s).
+
+| Planner | `l_d` = 0,3 m | `l_d` = 0,6 m | `l_d` = 1,0 m | Lập kế hoạch (ms, trung vị) | Độ cong lớn nhất (1/m, trung vị) |
+|---|---|---|---|---|---|
+| A* | 5 / 0, 13,02 s | 4 / 1, 12,31 s | 2 / 3, 13,52 s | 3,7 | 14,94 |
+| A* + làm mượt | 5 / 0, 12,64 s | 4 / 1, 11,94 s | 3 / 2, 13,75 s | 9,6 | 2,74 |
+| RRT* | 5 / 0, 12,61 s | 4 / 1, 11,90 s | 3 / 2, 13,73 s | 273,7 | 7,21 |
+| RRT* + làm mượt | 5 / 0, 12,58 s | 4 / 1, 11,89 s | 3 / 2, 13,72 s | 270,1 | 3,13 |
+
+- Cặp được chọn trên seed tuning: **RRT* + làm mượt, `l_d` = 0,3 m** (5/5 như ba planner khác ở `l_d` = 0,3 m, thời gian TB 12,58 s nhỏ nhất). Trên 5 seed eval: tới đích **5/5**, thời gian TB **13,09 s**, CTE rms trung vị **0,022 m**, khoảng hở nhỏ nhất **0,065 m**.
+- Thời gian lập kế hoạch (trung vị, tuning): A* 3,7 ms với `n_expanded` 544 ô; RRT* 273,7 ms với `n_nodes` 959 nút (1500 vòng, mỗi vòng kiểm đoạn trên lưới cho chọn cha và nối lại), tức chậm hơn A* khoảng 74 lần. Làm mượt thêm ~6 ms cho A* (3,7 → 9,6 ms) và giảm độ cong lớn nhất từ 14,94 xuống 2,74 1/m. Độ dài đường trung vị: A* 7,69 m, A* + làm mượt 7,12 m, RRT* 7,15 m, RRT* + làm mượt 7,12 m.
+- Cơ chế của các lượt va chạm: planner nào cũng cho đường ngắn nhất đi sát biên làm phồng (0,25 m = 0,2 m bán kính + 0,05 m), tức robot chỉ hở **0,05 m** nếu bám đúng. Pure pursuit cắt góc vào phía trong một đoạn tăng theo `l_d`: với A*, `cte_max` trung vị là 0,134 / 0,231 / 0,376 m ở `l_d` = 0,3 / 0,6 / 1,0 m. Ở `l_d` = 0,6 m, 0,231 m > 0,05 m, nên chỉ cần một góc sát vật cản là chạm: phòng seed 4684021652415262362 làm cả 4 planner va chạm ở `l_d` = 0,6 m (khoảng hở nhỏ nhất −0,001 đến −0,011 m, `cte_max` 0,231–0,237 m). Ước lượng hình học: ở một góc rẽ θ = 45° của A* (góc trong φ = 135°), dây cung nối hai điểm cách đỉnh `l_d` cách cạnh `(l_d/2)·sin φ = 0,3 · 0,707 = 0,21 m` ở `l_d` = 0,6 m, cùng bậc với `cte_max` đo được và lớn hơn 0,05 m. Ở `l_d` = 0,3 m độ cắt góc nhỏ hơn và robot quay sớm hơn, khoảng hở nhỏ nhất vẫn dương (0,033–0,050 m) nên 20/20 lượt tới đích. Làm mượt không cứu `l_d` lớn: nó bỏ bậc thang nhưng giữ các góc sát vật cản (đoạn tắt đi đúng mép lưới làm phồng).
+
+## 3. Câu hỏi mở: khoảng nhìn trước × bề rộng hành lang (TN B)
+
+Seed tuning, đường tham chiếu = tâm hành lang, `v_ref` = 0,6 m/s. Mỗi ô: số lượt tới đích trên 5.
+
+| `W` (m) \ `l_d` (m) | 0,2 | 0,4 | 0,6 | 0,8 | 1,0 | 1,2 | 1,4 | `l_d` chọn | Eval |
+|---|---|---|---|---|---|---|---|---|---|
+| 0,6 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0,4 m | 5/5 |
+| 0,8 | 5 | 5 | 5 | 0 | 0 | 0 | 0 | 0,6 m | 5/5 |
+| 1,0 | 5 | 5 | 5 | 5 | 0 | 0 | 0 | 0,8 m | 5/5 |
+| 1,2 | 5 | 5 | 5 | 5 | 5 | 0 | 0 | 1,0 m | 5/5 |
+| 1,4 | 5 | 5 | 5 | 5 | 5 | 5 | 5 | 1,2 m | 5/5 |
+| 1,6 | 5 | 5 | 5 | 5 | 5 | 5 | 5 | 1,2 m | 5/5 |
+
+- Quan hệ gần đúng của ranh giới: ở `v_ref` 0,6 m/s robot tới đích khi **`l_d ≲ W − 0,2 m`** và va chạm khi vượt: W = 0,6 m → `l_d` = 0,4 m là 5/5, 0,6 m là 0/5; W = 1,0 m → 0,8 m là 5/5, 1,0 m là 0/5; W = 1,2 m → 1,0 m là 5/5, 1,2 m là 0/5. Ranh giới sắc (5/5 hay 0/5, không có ô trung gian), vì mỗi hành lang có góc 60–110° và góc gắt nhất quyết định.
+- Giải thích hình học (đo + tính): độ lệch ngang lớn nhất `cte_max` chỉ phụ thuộc `l_d`, không phụ thuộc W (cùng hình hành lang ở mọi W): 0,079 / 0,089 / 0,153 / 0,241 / 0,348 / 0,421 / 0,490 m ở `l_d` = 0,2 … 1,4 m, tức ~0,35·`l_d` khi `l_d` ≥ 0,8 m. Tường trong song song với tâm hành lang và cách nó W/2, nên tâm robot (bán kính 0,2 m) chạm tường khi **`cte_max > W/2 − 0,2`**. Kiểm cả 42 ô: ví dụ W = 1,0 m có biên 0,5 − 0,2 = 0,30 m; `l_d` = 0,8 m lệch 0,241 m < 0,30 (tới đích, khoảng hở nhỏ nhất đo được 0,059 m = 0,30 − 0,241) còn `l_d` = 1,0 m lệch 0,348 m > 0,30 (va chạm). W = 1,4 m: biên 0,50 m, `l_d` = 1,4 m lệch 0,490 m, vừa lọt (khoảng hở 0,010 m). Điều kiện này đúng ở cả 42 ô. Lý do `cte_max ∝ l_d`: pure pursuit nhắm điểm cách `l_d` trên đường, nên quanh góc nó đi gần dây cung nối hai điểm cách đỉnh `l_d`; khoảng cách từ trung điểm dây cung tới cạnh là `(l_d/2)·sin φ` với φ = 180° − θ, ở θ = 110° là `0,5 · sin 70° · l_d = 0,47·l_d`; robot đi cung chứ không đi dây cung nên đo được ~0,35·`l_d` (khoảng 75% dây cung). Thay vào: `0,35·l_d < W/2 − 0,2` cho `l_d < 1,43 W − 0,57`, trên lưới bước 0,2 m trùng với `l_d ≲ W − 0,2`.
+- Khi nào quan hệ này có thể sai, và kiểm thế nào: ở tốc độ cao hơn giới hạn tốc độ quay và gia tốc quay (`ω ≤ 2 rad/s`, 6 rad/s²) làm robot văng ra ngoài góc kể cả khi `l_d` nhỏ, nên vế "`l_d` nhỏ thì an toàn" hỏng. **Thí nghiệm thêm** (script riêng gọi `phase_map(seeds_tuning, v_ref=0.8)`, không ghi vào `results.json`): ở `v_ref` 0,8 m/s, `cte_max` ở `l_d` = 0,2 m tăng từ 0,079 lên 0,134 m (bán kính quay nhỏ nhất `v/ω_max` = 0,4 m thay vì 0,3 m), W = 0,6 m chỉ còn 2/5 ở `l_d` 0,2 và 0,4 m, và ranh giới không còn sắc (W = 0,8 m, `l_d` 0,8 m: 1/5; W = 1,0 m, `l_d` 1,0 m: 3/5; W = 1,2 m, `l_d` 1,2 m: 3/5). Quan hệ cũng sẽ sai nếu bám đường A* thay cho tâm (đường A* sát mép trong, biên chỉ còn 0,05 m thay vì W/2 − 0,2) hoặc góc gắt hơn 110°; kiểm bằng `phase --astar` hoặc `corridor_world(..., turn_deg=(120, 150))`.
+- `l_d` chọn tăng theo W (0,4 → 1,2 m) vì `choose` lấy tỉ lệ tới đích trước rồi thời gian nhỏ nhất, mà `l_d` lớn hơn giảm thời gian (robot cắt góc, quay ít hơn): ví dụ W = 1,6 m chọn 1,2 m chứ không 1,4 m vì thời gian TB trên tuning nhỏ hơn (18,35 s so với 18,44 s). Nên `l_d` chọn luôn là giá trị lớn nhất (hoặc gần lớn nhất) còn 5/5, tức nằm sát ranh giới; trên seed eval vẫn 5/5 ở cả 6 bề rộng (thời gian TB 19,3–19,5 s).
+
+## 4. Giới hạn
+
+1. Chỉ là mô phỏng numpy 2D: robot tròn, không trượt bánh, không trễ, LiDAR không nhiễu trong TN A/B, va chạm kiểm bằng hàm khoảng cách. Biên 0,05 m mà robot "chạm" trong TN A là con số của mô phỏng, không suy ra cho robot thật.
+2. Chỉ một tốc độ `v_ref` 0,6 m/s trong TN A và B: thí nghiệm thêm ở 0,8 m/s cho thấy ranh giới `l_d ≲ W − 0,2` đã dịch và mờ đi, nên quan hệ này chỉ đúng ở 0,6 m/s.
+3. 5 seed tuning + 5 seed eval mỗi thí nghiệm; ở TN A cả 4 planner có cùng một lượt va chạm (`l_d` = 0,6 m) do một phòng duy nhất, nên xếp hạng giữa các planner ở `l_d` = 0,3 m (12,58 đến 13,02 s) chênh nhau dưới 0,5 s, không chắc lặp lại trên phòng khác.
+
+Thảo luận diffusion planner: đường do diffusion sinh ra vẫn phải được pure pursuit bám, nên cơ chế của TN A và TN B (cắt góc ~0,35·`l_d`, va chạm khi vượt khoảng hở) không đổi. Điều thay đổi là khoảng hở mà planner để lại: nếu diffusion học từ dữ liệu người lái giữa hành lang thì biên rộng hơn 0,05 m của A* và `l_d` lớn hơn sẽ an toàn; nếu nó sinh đường sát vật cản hoặc có góc gắt thì kết quả xấu hơn. Trước khi gửi cho robot cần kiểm đường bằng lưới làm phồng (`grid_segment_free`) và độ cong, như với planner viết tay.
+
+## So sánh hai nhánh
+
+Ở cả hai nhánh, CTE gần như không đổi theo điều kiện chạy cho tới một ngưỡng hình học, rồi bài chạy hỏng hẳn (không xuống cấp từ từ). AV: ở 23 m/s Stanley giữ CTE rms 0,080 m ở cả τ = 0 và 0,1 s, rồi off_road ở τ = 0,2 s khi `v·τ` = 4,6 m vượt `πL/2` = 4,4 m; pure pursuit giữ CTE rms ≤ 0,005 m tới τ = 0,2 s và hỏng ở τ = 0,3 s. Robot: ở `v_ref` 0,6 m/s, `cte_max` tăng đều theo khoảng nhìn trước (0,079 m ở `l_d` = 0,2 m tới 0,490 m ở `l_d` = 1,4 m) và robot vẫn tới đích cho tới khi `cte_max` vượt biên W/2 − 0,2 (W = 1,0 m: biên 0,30 m, `l_d` = 0,8 m lệch 0,241 m tới đích, `l_d` = 1,0 m lệch 0,348 m va chạm). Khác nhau ở bản chất: ở AV, trễ làm hỏng **ổn định** của vòng bám (dao động lớn dần, so `v·τ` với độ dài hình học của luật lái); ở Robot, khoảng nhìn trước làm tăng **sai số bám tĩnh** ở góc (cắt góc), so với **biên hình học** của hành lang. Khoảng nhìn trước dài có ích ở AV (pure pursuit chịu trễ tốt hơn Stanley, vì nó nhìn trước 0,5 s) nhưng có hại ở Robot (cắt góc nhiều hơn).
+
+## Ghi nhận hỗ trợ (nhánh phụ)
+
+Dùng Claude Code (AI) để viết code TODO 1–7 trong `src/robot/robot_lab/solution.py`, chạy `arm` / `predict` / `matrix` / `phase` / thí nghiệm thêm ở 0,8 m/s, và soạn nháp mục này. Tôi đọc lại code và số liệu trước khi nộp.
