@@ -38,7 +38,9 @@ def fk_2link(q, l1: float = 0.4, l2: float = 0.3) -> np.ndarray:
         End-effector position ``array([x, y])``.
     """
     # BEGIN TODO 1
-    raise NotImplementedError("TODO 1 chưa làm")
+    q1, q2 = float(q[0]), float(q[1])
+    return np.array([l1 * math.cos(q1) + l2 * math.cos(q1 + q2),
+                     l1 * math.sin(q1) + l2 * math.sin(q1 + q2)])
     # END TODO 1
 
 
@@ -51,7 +53,16 @@ def ik_2link(x: float, y: float, l1: float = 0.4, l2: float = 0.3, elbow_up: boo
         Both angles wrapped to ``[-pi, pi)``.
     """
     # BEGIN TODO 1
-    raise NotImplementedError("TODO 1 chưa làm")
+    r2 = x * x + y * y
+    c2 = (r2 - l1 * l1 - l2 * l2) / (2.0 * l1 * l2)          # law of cosines
+    if c2 > 1.0 + 1e-9 or c2 < -1.0 - 1e-9:                    # outside the annulus |l1-l2| <= r <= l1+l2
+        return None
+    c2 = min(1.0, max(-1.0, c2))
+    q2 = math.acos(c2)
+    if elbow_up:
+        q2 = -q2                                               # elbow-up branch: q2 <= 0
+    q1 = math.atan2(y, x) - math.atan2(l2 * math.sin(q2), l1 + l2 * math.cos(q2))
+    return np.array([float(wrap(q1)), float(wrap(q2))])
     # END TODO 1
 
 
@@ -60,7 +71,20 @@ def inflate_grid(occ, res: float, radius: float):
     """Grow every occupied cell by a disc of ``radius`` metres (a cell is occupied if its centre is within
     ``radius`` of an occupied cell centre). ``radius <= 0`` returns a copy."""
     # BEGIN TODO 2
-    raise NotImplementedError("TODO 2 chưa làm")
+    occ = np.asarray(occ, bool)
+    out = occ.copy()
+    if radius <= 0:
+        return out
+    rc = radius / res                                          # radius in cells
+    r = int(math.floor(rc + 1e-9))
+    nx, ny = occ.shape
+    for di in range(-r, r + 1):
+        for dj in range(-r, r + 1):
+            if (di == 0 and dj == 0) or di * di + dj * dj > rc * rc + 1e-9:
+                continue
+            src = occ[max(0, -di):nx - max(0, di), max(0, -dj):ny - max(0, dj)]
+            out[max(0, di):nx - max(0, -di), max(0, dj):ny - max(0, -dj)] |= src
+    return out
     # END TODO 2
 
 
@@ -78,7 +102,17 @@ def scan_to_grid(ranges, angles, pose, spec: GridSpec, max_range: float = 6.0, i
         ``(hits, occ_inflated)``: the raw hit grid (use it as ``occ`` for the next scan) and the inflated grid.
     """
     # BEGIN TODO 2
-    raise NotImplementedError("TODO 2 chưa làm")
+    hits = np.zeros(spec.shape, bool) if occ is None else np.asarray(occ, bool).copy()
+    r = np.asarray(ranges, float)
+    a = np.asarray(angles, float)
+    hit = r < max_range                                        # max_range = no return
+    x = pose[0] + r[hit] * np.cos(pose[2] + a[hit])
+    y = pose[1] + r[hit] * np.sin(pose[2] + a[hit])
+    i = np.floor((x - spec.x0) / spec.res + 1e-9).astype(int)
+    j = np.floor((y - spec.y0) / spec.res + 1e-9).astype(int)
+    ok = (i >= 0) & (j >= 0) & (i < spec.nx) & (j < spec.ny)   # end points outside the grid are ignored
+    hits[i[ok], j[ok]] = True
+    return hits, inflate_grid(hits, spec.res, inflate)
     # END TODO 2
 
 
@@ -98,7 +132,49 @@ def astar(occ, start, goal):
         is blocked or outside the grid) and the number of cells popped from the open list.
     """
     # BEGIN TODO 3
-    raise NotImplementedError("TODO 3 chưa làm")
+    g = np.asarray(occ, bool)
+    nx, ny = g.shape
+    start, goal = (int(start[0]), int(start[1])), (int(goal[0]), int(goal[1]))
+    for c in (start, goal):
+        if not (0 <= c[0] < nx and 0 <= c[1] < ny) or g[c]:
+            return None, 0
+    def h(c):                                                  # octile distance: exact on an empty grid
+        dx, dy = abs(c[0] - goal[0]), abs(c[1] - goal[1])
+        return max(dx, dy) + (math.sqrt(2.0) - 1.0) * min(dx, dy)
+    cost = {start: 0.0}
+    parent = {start: None}
+    closed = set()
+    n_expanded, tie = 0, 0
+    pq = [(h(start), tie, start)]
+    while pq:
+        _, _, cur = heapq.heappop(pq)
+        if cur in closed:
+            continue
+        closed.add(cur)
+        n_expanded += 1
+        if cur == goal:
+            path = []
+            while cur is not None:
+                path.append(cur)
+                cur = parent[cur]
+            return path[::-1], n_expanded
+        i, j = cur
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                if di == 0 and dj == 0:
+                    continue
+                ni, nj = i + di, j + dj
+                if not (0 <= ni < nx and 0 <= nj < ny) or g[ni, nj] or (ni, nj) in closed:
+                    continue
+                if di and dj and (g[i + di, j] or g[i, j + dj]):   # no corner cutting
+                    continue
+                nc = cost[cur] + (math.sqrt(2.0) if di and dj else 1.0)
+                if nc < cost.get((ni, nj), math.inf):
+                    cost[(ni, nj)] = nc
+                    parent[(ni, nj)] = cur
+                    tie += 1
+                    heapq.heappush(pq, (nc + h((ni, nj)), tie, (ni, nj)))
+    return None, n_expanded
     # END TODO 3
 
 
@@ -126,7 +202,86 @@ def rrt_star(is_free, start, goal, bounds, rng, n_iter: int = 1500, step: float 
         where ``first_iter`` is the iteration at which the goal was first reached.
     """
     # BEGIN TODO 4
-    raise NotImplementedError("TODO 4 chưa làm")
+    start = np.asarray(start, float)[:2]
+    goal = np.asarray(goal, float)[:2]
+    xmin, ymin, xmax, ymax = bounds
+    nodes = np.zeros((n_iter + 1, 2))
+    nodes[0] = start
+    parent = [-1]
+    cost = [0.0]
+    children = [[]]
+    n = 1
+    near_goal = []                                             # nodes that can finish the path
+    first_iter = None
+
+    def push_cost(k, delta):                                   # after a rewire, children cost the same less
+        stack = [k]
+        while stack:
+            m = stack.pop()
+            for c in children[m]:
+                cost[c] += delta
+                stack.append(c)
+
+    for it in range(n_iter):
+        sample = goal if rng.random() < goal_bias else np.array([rng.uniform(xmin, xmax), rng.uniform(ymin, ymax)])
+        d2 = np.sum((nodes[:n] - sample) ** 2, axis=1)
+        k_near = int(np.argmin(d2))
+        d = math.sqrt(float(d2[k_near]))
+        if d < 1e-9:
+            continue
+        new = nodes[k_near] + (sample - nodes[k_near]) * min(1.0, step / d)   # steer at most `step`
+        if not is_free(nodes[k_near], new):
+            continue
+        dist = np.sqrt(np.sum((nodes[:n] - new) ** 2, axis=1))
+        nbrs = [int(k) for k in np.flatnonzero(dist <= radius)]
+        if k_near not in nbrs:
+            nbrs.append(k_near)
+        # choose parent: lowest cost-to-come through a free segment
+        best, best_cost = k_near, cost[k_near] + float(dist[k_near])
+        for k in nbrs:
+            c = cost[k] + float(dist[k])
+            if c < best_cost - 1e-12 and k != k_near and is_free(nodes[k], new):
+                best, best_cost = k, c
+        nodes[n] = new
+        parent.append(best)
+        cost.append(best_cost)
+        children.append([])
+        children[best].append(n)
+        me = n
+        n += 1
+        # rewire: neighbours whose cost drops when they go through the new node
+        for k in nbrs:
+            if k == best:
+                continue
+            c = best_cost + float(dist[k])
+            if c < cost[k] - 1e-12 and is_free(new, nodes[k]):
+                children[parent[k]].remove(k)
+                parent[k] = me
+                children[me].append(k)
+                delta = c - cost[k]
+                cost[k] = c
+                push_cost(k, delta)
+        if float(np.hypot(*(goal - new))) <= goal_tol and is_free(new, goal):
+            near_goal.append(me)
+            if first_iter is None:
+                first_iter = it
+        # keep iterating: later samples and rewires shorten the path (RRT*, not RRT)
+
+    if not near_goal:
+        return None, {"n_nodes": n, "cost": math.inf, "first_iter": None}
+    end = min(near_goal, key=lambda k: cost[k] + float(np.hypot(*(goal - nodes[k]))))
+    chain = []
+    k = end
+    while k != -1:
+        chain.append(nodes[k].copy())
+        k = parent[k]
+    path = np.array(chain[::-1])
+    if float(np.hypot(*(path[-1] - goal))) > 1e-12:
+        path = np.vstack([path, goal])
+    else:
+        path[-1] = goal
+    total = float(np.sum(np.linalg.norm(np.diff(path, axis=0), axis=1)))
+    return path, {"n_nodes": n, "cost": total, "first_iter": first_iter}
     # END TODO 4
 
 
@@ -139,7 +294,16 @@ def shortcut(path, is_free, rng, n_iter: int = 200):
         ``(N, 2)`` array, never longer than the input path.
     """
     # BEGIN TODO 5
-    raise NotImplementedError("TODO 5 chưa làm")
+    p = np.asarray(path, float).copy()
+    for _ in range(int(n_iter)):
+        if len(p) < 3:
+            break
+        i, j = sorted(int(k) for k in rng.choice(len(p), size=2, replace=False))
+        if j - i < 2:
+            continue
+        if is_free(p[i], p[j]):                                # straight segment is shorter (triangle inequality)
+            p = np.vstack([p[:i + 1], p[j:]])
+    return p
     # END TODO 5
 
 
@@ -151,7 +315,17 @@ def path_curvature(path, spacing: float = 0.05) -> np.ndarray:
     (empty if fewer than 3 points).
     """
     # BEGIN TODO 5
-    raise NotImplementedError("TODO 5 chưa làm")
+    p = resample(path, spacing)
+    if len(p) < 3:
+        return np.zeros(0)
+    a, b, c = p[:-2], p[1:-1], p[2:]
+    ab, bc, ca = b - a, c - b, a - c
+    cross = ab[:, 0] * (c - a)[:, 1] - ab[:, 1] * (c - a)[:, 0]   # 2 * signed area, > 0 for a left turn
+    den = np.linalg.norm(ab, axis=1) * np.linalg.norm(bc, axis=1) * np.linalg.norm(ca, axis=1)
+    k = np.zeros(len(a))
+    ok = den > 1e-12
+    k[ok] = 2.0 * cross[ok] / den[ok]                          # = 4 area / (|ab| |bc| |ca|)
+    return k
     # END TODO 5
 
 
@@ -175,7 +349,40 @@ def pure_pursuit(pose, path, idx: int, lookahead: float, v_ref: float = 0.6, w_m
         ``(v, w, idx, target)``.
     """
     # BEGIN TODO 6
-    raise NotImplementedError("TODO 6 chưa làm")
+    x, y, yaw = (float(q) for q in pose[:3])
+    P = np.asarray(path, float)
+    n = len(P)
+    idx = int(min(max(idx, 0), n - 1))
+    # 1. closest point, only in a short window ahead of idx (never backwards)
+    best, best_d, s = idx, math.inf, 0.0
+    for k in range(idx, n):
+        if k > idx:
+            s += float(np.hypot(*(P[k] - P[k - 1])))
+            if s > 2.0 * lookahead:
+                break
+        dk = float(np.hypot(P[k, 0] - x, P[k, 1] - y))
+        if dk < best_d:
+            best, best_d = k, dk
+    idx = max(idx, best)
+    # 2. target: first point at least l_d from the robot
+    d = np.hypot(P[idx:, 0] - x, P[idx:, 1] - y)
+    far = np.flatnonzero(d >= lookahead)
+    t = idx + int(far[0]) if len(far) else n - 1
+    target = P[t].copy()
+    dx, dy = target[0] - x, target[1] - y
+    L = math.hypot(dx, dy)
+    if L < 1e-9:
+        return 0.0, 0.0, idx, target
+    alpha = float(wrap(math.atan2(dy, dx) - yaw))
+    # 3. behind the robot: turn in place
+    if abs(alpha) > math.pi / 2:
+        return 0.0, float(w_max * math.copysign(1.0, alpha)), idx, target
+    v = float(v_ref)
+    w = 2.0 * v * math.sin(alpha) / L                          # curvature 2 sin(alpha) / L times v
+    if abs(w) > w_max:                                         # keep the radius v / w, clip w
+        v = v * w_max / abs(w)
+        w = math.copysign(w_max, w)
+    return v, float(w), idx, target
     # END TODO 6
 
 
@@ -197,7 +404,27 @@ def navigate(world, path, lookahead: float = 0.6, v_ref: float = 0.6, max_time: 
         ``{"status": str, "time": float, "traj": (T+1, 5) array of states including the start}``.
     """
     # BEGIN TODO 7
-    raise NotImplementedError("TODO 7 chưa làm")
+    P = resample(path, 0.05)
+    goal = P[-1]
+    sp = world.start if start_pose is None else start_pose
+    state = np.array([float(sp[0]), float(sp[1]), float(sp[2]), 0.0, 0.0])
+    traj = [state.copy()]
+    idx = 0
+    status = "timeout"
+    for _ in range(int(round(max_time / DT))):
+        dist = float(np.hypot(*(goal - state[:2])))
+        v_use = v_ref if dist >= lookahead else max(0.1, v_ref * dist / lookahead)   # slow down near the goal
+        v, w, idx, _ = pure_pursuit(state[:3], P, idx, lookahead, v_use)
+        state = unicycle_step(state, v, w, DT)
+        traj.append(state.copy())
+        if world.collides(state[:2]):
+            status = "collision"
+            break
+        if float(np.hypot(*(goal - state[:2]))) <= goal_tol:
+            status = "goal"
+            break
+    traj = np.array(traj)
+    return {"status": status, "time": (len(traj) - 1) * DT, "traj": traj}
     # END TODO 7
 
 
